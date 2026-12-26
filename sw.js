@@ -1,67 +1,22 @@
-const CACHE_NAME = 'fnt-binaural-v1.0.1';
-const urlsToCache = [
-  './',
-  './index.html',
-  './manifest.json',
-  'https://raw.githubusercontent.com/hokutomiyazaki-arch/tone-generator/main/FNT512.png',
-  'https://raw.githubusercontent.com/hokutomiyazaki-arch/tone-generator/main/FNT512-transparent.png'
-];
-
-// インストール時にキャッシュ
-self.addEventListener('install', function(event) {
-  event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then(function(cache) {
-        console.log('Opened cache');
-        return cache.addAll(urlsToCache);
-      })
-  );
-  self.skipWaiting();
-});
-
-// アクティベート時に古いキャッシュを削除
-self.addEventListener('activate', function(event) {
-  event.waitUntil(
-    caches.keys().then(function(cacheNames) {
-      return Promise.all(
-        cacheNames.map(function(cacheName) {
-          if (cacheName !== CACHE_NAME) {
-            console.log('Deleting old cache:', cacheName);
-            return caches.delete(cacheName);
-          }
-        })
-      );
-    })
-  );
-  self.clients.claim();
-});
-
-// フェッチ時にキャッシュから返す（オフライン対応）
-self.addEventListener('fetch', function(event) {
-  event.respondWith(
-    caches.match(event.request)
-      .then(function(response) {
-        // キャッシュがあればそれを返す、なければネットワークから取得
-        if (response) {
-          return response;
-        }
-        return fetch(event.request).then(
-          function(response) {
-            // 有効なレスポンスでない場合はそのまま返す
-            if(!response || response.status !== 200 || response.type !== 'basic') {
-              return response;
-            }
-
-            // レスポンスをクローンしてキャッシュに保存
-            var responseToCache = response.clone();
-            caches.open(CACHE_NAME)
-              .then(function(cache) {
-                cache.put(event.request, responseToCache);
-              });
-
-            return response;
-          }
-        );
-      })
-  );
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', event => {
+  event.waitUntil((async () => {
+    const scope = self.registration.scope;
+    const escaped = scope.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const KEY_RE = new RegExp('^' + escaped + '[abcdefghjkmnpqrstuvwxyz23456789]{6}/');
+    for (const name of await caches.keys()) {
+      const cache = await caches.open(name);
+      for (const request of await cache.keys()) {
+        if (request.url.startsWith(scope) && !KEY_RE.test(request.url)) await cache.delete(request);
+      }
+      if ((await cache.keys()).length === 0) await caches.delete(name);
+    }
+    await self.registration.unregister();
+    for (const client of await clients.matchAll({type: 'window', includeUncontrolled: true})) {
+      // 自分が操っていない画面の navigate は失敗する（その画面は次に開いたとき行き止まりになる）
+      if (client.url.startsWith(scope) && !KEY_RE.test(client.url)) {
+        try { await client.navigate(client.url); } catch (e) {}
+      }
+    }
+  })());
 });
